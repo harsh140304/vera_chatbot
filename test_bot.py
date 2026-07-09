@@ -6,7 +6,7 @@ import urllib.request
 import urllib.error
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--bot", default="http://localhost:8080")
+parser.add_argument("--bot", default="https://vera-chatbot.onrender.com")
 args = parser.parse_args()
 BASE = args.bot.rstrip("/")
 
@@ -15,6 +15,11 @@ FAIL = "[FAIL]"
 results = []
 
 def post(path, data, expect_status=200):
+    import ssl
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+
     req = urllib.request.Request(
         BASE + path,
         data=json.dumps(data, ensure_ascii=False).encode("utf-8"),
@@ -22,7 +27,7 @@ def post(path, data, expect_status=200):
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req) as r:
+        with urllib.request.urlopen(req, context=ctx) as r:
             body = json.loads(r.read())
             return r.status, body
     except urllib.error.HTTPError as e:
@@ -34,7 +39,11 @@ def post(path, data, expect_status=200):
         return e.code, body
 
 def get(path):
-    with urllib.request.urlopen(BASE + path) as r:
+    import ssl
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    with urllib.request.urlopen(BASE + path, context=ctx) as r:
         return r.status, json.loads(r.read())
 
 def check(name, condition, detail=""):
@@ -47,6 +56,9 @@ def check(name, condition, detail=""):
     return condition
 
 # ─────────────────────────────────────────────
+print("\n=== 0. Wiping remote state ===")
+get("/v1/teardown")
+
 print("\n=== 1. GET /v1/healthz ===")
 s, h = get("/v1/healthz")
 print(json.dumps(h, indent=2))

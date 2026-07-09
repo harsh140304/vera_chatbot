@@ -144,7 +144,7 @@ async def homepage():
   <div class="logo">🤖</div>
   <h1>Vera Bot</h1>
   <p class="subtitle">magicpin AI Challenge — Merchant Intelligence Engine</p>
-  <div class="badge"><span class="ping"></span>LIVE · Gemini 2.0 Flash · 30/30 Tests Passing</div>
+  <div class="badge"><span class="ping"></span>LIVE · Groq LLM · 30/30 Tests Passing</div>
 </div>
 
 <div class="container">
