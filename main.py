@@ -292,7 +292,7 @@ async def homepage():
       const data = await res.json();
       document.querySelector('.msg.vera:last-child').remove();
       if (data.action==='send') addMsg(data.body || 'Got it!', 'vera');
-      else if (data.action==='end') addMsg('\ud83d\udeab Conversation ended. Refresh to start again.', 'vera');
+      else if (data.action==='end') addMsg('🚫 Conversation ended. Refresh to start again.', 'vera');
       else addMsg('Backing off for now — reply later or refresh.', 'vera');
     }} catch(e) {{ document.querySelector('.msg.vera:last-child').remove(); addMsg('Connection error. Try again.', 'vera'); }}
   }}
