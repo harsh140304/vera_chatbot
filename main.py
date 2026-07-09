@@ -387,7 +387,8 @@ async def tick(body: TickBody):
         if expires_at:
             try:
                 exp_dt = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
-                if datetime.now(timezone.utc) > exp_dt:
+                now_dt = datetime.fromisoformat(body.now.replace("Z", "+00:00"))
+                if now_dt > exp_dt:
                     logger.info(f"Trigger expired: {trg_id}")
                     continue
             except Exception:

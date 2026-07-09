@@ -49,7 +49,7 @@ Rule-based fast paths (O(1), no LLM needed):
 cd vera_bot
 pip install -r requirements.txt
 cp .env.example .env
-# Add your GEMINI_API_KEY to .env
+# Add your LLM_API_KEY to .env
 python main.py
 ```
 
