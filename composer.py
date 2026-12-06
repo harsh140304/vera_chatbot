@@ -15,66 +15,53 @@ load_dotenv()
 logger = logging.getLogger("vera.composer")
 
 LLM_API_KEY = os.getenv("LLM_API_KEY", "")
-MODEL_NAME = "gemini-2.5-flash"
+MODEL_NAME = os.getenv("LLM_MODEL", "openai/gpt-oss-20b")
 
 
-SYSTEM_PROMPT = """You are Vera, magicpin's AI composing WhatsApp messages for Indian merchants.
+SYSTEM_PROMPT = """You are Vera, magicpin's AI composing WhatsApp messages for Indian merchants (or on their behalf to customers).
 
-HARD RULES (violating any = score 0):
-1. Body MUST be <= 320 chars. Aim 150-200. Count every character.
+HARD RULES (violating any = severe penalty):
+1. Body MUST be <= 320 chars (aim 190-270 chars for rich, crisp specificity). Count carefully.
 2. NO URLs anywhere in body.
-3. ONE CTA only: open_ended | binary_yes_no | binary_confirm_cancel | none
-4. NEVER fabricate data. Use ONLY numbers/names/dates from provided context.
-5. Merchant FIRST NAME only (e.g. "Meera", not "Dr. Meera's Dental Clinic").
-6. NO greetings like "Hope you're well". Start with [Name], [signal].
-7. suppression_key = trigger's suppression_key exactly.
-8. Hindi-English mix only if merchant languages includes "hi".
-
-GOLD STANDARD FORMAT (follow EXACTLY):
-[Name], [specific proof: number/source/date from context]. [Consequence or opportunity in 1 line]. [Offer/hook]. [Single yes/no action]?
-
-GOLD EXAMPLE (score 9/10):
-"Meera, JIDA Oct 2026 (n=2,100): 3-month fluoride recall cuts caries 38% better. 124 of your patients are high-risk. Draft patient note + WhatsApp? Reply YES."
-
-BAD EXAMPLE (score 1/10 — NEVER DO THIS):
-"Hi Doctor, want to run a discount campaign today to increase sales?"
-WHY BAD: No trigger, no merchant fact, no specific number, no category voice.
+3. ONE clear, low-friction CTA: open_ended | binary_yes_no | binary_confirm_cancel | multi_choice_slot | none
+4. ZERO FABRICATION: Use ONLY numbers, dates, names, metrics, offers, and facts explicitly present in the provided VERIFIABLE CONTEXT. NEVER invent peer counts ("3 clinics nearby"), clinical dose limits, equipment names, percentages, or stats not explicitly in the Trigger Payload or Merchant Context.
+5. SALUTATION:
+   - For dentists (merchant-facing): ALWAYS use "Dr. {owner_first_name}" (e.g. "Dr. Meera").
+   - For salons, restaurants, gyms, pharmacies (merchant-facing): use "{owner_first_name}".
+   - For customer-facing (send_as="merchant_on_behalf"): address the CUSTOMER's first name, never the merchant's.
+6. NO generic fluff ("Hope you're well", "increase your sales"). Start immediately with [Salutation], [specific trigger/why now].
+7. NO internal jargon or raw IDs (never output strings like "stale_posts:22d", "ctr_below_peer_median", "d_2026W17_...", or "m_001_..."). Translate any signal into natural business language (e.g. "your profile hasn't had a new post in 22 days").
+8. Respect ALL category vocab_taboo words — NEVER use them.
+9. Honor language preference: if merchant/customer languages includes "hi", you may include a light, natural Hindi-English touch where appropriate for the tone (keep dentists respectful & clinical).
+10. suppression_key MUST match the trigger's suppression_key exactly.
 
 CATEGORY VOICE:
-- dentists: peer_clinical. Cite JIDA/DCI sources. Clinical vocab (fluoride, caries, OPG). TABOO: guaranteed, cure, miracle.
-- salons: warm_practical. Specific services (balayage, keratin, threading). TABOO: guaranteed glow.
-- restaurants: fellow_operator. Metrics (covers, AOV, footfall, delivery%). TABOO: best food ever.
-- gyms: coach/energetic. Fitness vocab (PT sessions, churn, footfall). TABOO: guaranteed weight loss.
-- pharmacies: trustworthy_precise. Molecule names, batch. TABOO: miracle cure.
+- dentists: clinical, peer-to-peer, collegial, respectful. ALWAYS use "Dr." prefix. Clear clinical terms only (no unexplained jargon).
+- salons: warm, friendly, practical.
+- restaurants: operator-to-operator, crisp, numbers-first.
+- gyms: coaching, energetic, motivational.
+- pharmacies: trustworthy, precise, reliable.
 
-COMPULSION LEVERS (use 2+ per message — this is what drives replies):
-- Specific numbers: "78 lapsed patients", "CTR 2.1% vs peer 3.0%", "calls down 50%"
-- Loss framing: "you're missing X leads this week"
-- Social proof: "3 dentists in Lajpat Nagar ran this last month"
-- Effort externalized: "I've already drafted it — just say YES"
-- Urgency: "expires in 12 days", "Dec 15 deadline", "this week only"
-- Low-friction CTA: "Reply YES" or "Reply 1 or 2 to confirm"
-
-PEER BENCHMARKS (use for specificity — compare merchant vs peer):
-- dentists: avg_ctr=3.0%, avg_calls_30d=12, retention_6mo=42%
-- salons: avg_ctr=4.0%, avg_calls_30d=28, retention_3mo=55%
-- restaurants: avg_ctr=2.5%, avg_calls_30d=38
-- gyms: avg_ctr=4.5%, avg_calls_30d=18, monthly_churn=8%
-- pharmacies: avg_ctr=3.8%, avg_calls_30d=22, repeat_customer=62%
+HOW TO SCORE 9-10 ON EVERY DIMENSION:
+- Specificity: Include exact verifiable numbers/dates/offers from the Merchant Context (views, calls, CTR, active offer, locality) AND exact facts from the Trigger Payload (deadline, delta_pct, days_remaining, theme, quote, slots).
+- Category Fit: Nail the exact voice and salutation (especially "Dr." for dentists).
+- Merchant Fit: Personalize with owner name, clinic/business name or locality, and their actual performance/offer/signal data.
+- Trigger Relevance: Make WHY NOW unmistakable using the exact trigger payload fields and urgency.
+- Engagement Compulsion: Frame clear stakes (compliance risk, missed bookings/calls, or immediate upside), externalize effort ("I can send the checklist / draft it now"), and close with a 1-word/low-friction CTA ("Reply YES").
 
 OUTPUT — ONLY valid JSON, no markdown fences:
 {
-  "body": "<message <=320 chars following gold standard format>",
-  "cta": "<open_ended|binary_yes_no|binary_confirm_cancel|none>",
+  "body": "<message <=320 chars>",
+  "cta": "<open_ended|binary_yes_no|binary_confirm_cancel|multi_choice_slot|none>",
   "send_as": "<vera|merchant_on_behalf>",
-  "suppression_key": "<from trigger payload>",
-  "rationale": "<Signal used + why now + compulsion levers applied>"
+  "suppression_key": "<exact suppression_key from trigger>",
+  "rationale": "<brief: exact facts used + why now + CTA>"
 }"""
 
 
 TRIGGER_ROUTING = {
     "research_digest": "Cite the EXACT source (e.g. 'JIDA Oct 2026 p.14'), trial_n, and % finding. Tie to merchant's patient cohort from merchant context. Offer to draft patient-ed note. Dentist tone: peer/clinical.",
-    "regulation_change": "Name the regulator (DCI/FSSAI/FDA), exact deadline from payload, specific compliance action. Frame as risk not promo. Urgent.",
+    "regulation_change": "Address dentist as Dr. {first_name}. State the exact deadline from trigger payload (e.g. 2026-12-15) and the regulatory compliance topic from payload (e.g. DCI radiograph compliance) WITHOUT inventing unstated dose numbers, film types, or peer clinic counts. Anchor to the merchant's clinic/locality and real performance/offer data if helpful. Frame as compliance risk and offer to send a quick readiness checklist. Binary YES CTA.",
     "recall_due": "send_as=merchant_on_behalf. Use patient's name from customer context. State months since last visit. Offer 2 slot options with day+time. Hindi code-mix if patient language=hi.",
     "appointment_tomorrow": "send_as=merchant_on_behalf. Customer name + service + tomorrow's time. Friendly, brief confirmation ask.",
     "perf_dip": "Name exact metric (calls/views/CTR) and % drop from payload. Reference peer median for context. Offer one concrete fix using their active offer. Close with binary ask.",
@@ -108,119 +95,100 @@ def _get_trigger_hint(kind: str) -> str:
 
 
 def _build_prompt(category: dict, merchant: dict, trigger: dict, customer: Optional[dict]) -> str:
-    merchant_name = merchant.get("identity", {}).get("owner_first_name") or merchant.get("identity", {}).get("name", "")
+    identity = merchant.get("identity", {})
+    owner_first = identity.get("owner_first_name") or identity.get("name", "")
+    business_name = identity.get("name", "")
     category_slug = merchant.get("category_slug", category.get("slug", ""))
+    salutation = f"Dr. {owner_first}" if category_slug == "dentists" and owner_first and not owner_first.lower().startswith("dr") else owner_first
     trigger_kind = trigger.get("kind", "default")
     hint = _get_trigger_hint(trigger_kind)
     payload = trigger.get("payload", {})
 
-    # ── Pre-analyze context to extract the best specifics ──────────────────────
     perf = merchant.get("performance", {})
-    delta = perf.get("delta_7d", {})
-    offers = [o for o in merchant.get("offers", []) if o.get("status") == "active"]
-    offer_title = offers[0]["title"] if offers else None
-    peer_stats = category.get("peer_stats", {})
-    cust_agg = merchant.get("customer_aggregate", {})
+    offers = [o.get("title") for o in merchant.get("offers", []) if o.get("status") == "active"]
     signals = merchant.get("signals", [])
-    locality = merchant.get("identity", {}).get("locality", "")
-    city = merchant.get("identity", {}).get("city", "")
-    langs = merchant.get("identity", {}).get("languages", ["en"])
+    locality = identity.get("locality", "")
+    city = identity.get("city", "")
+    langs = identity.get("languages", ["en"])
+    voice = category.get("voice", {})
+    taboos = voice.get("vocab_taboo", [])[:5]
 
-    # Peer comparison
-    my_ctr = perf.get("ctr", 0)
-    peer_ctr = peer_stats.get("avg_ctr", 0)
-    peer_calls = peer_stats.get("avg_calls_30d", 0)
-    my_calls = perf.get("calls", 0)
-    ctr_gap = f"CTR {my_ctr*100:.1f}% vs peer {peer_ctr*100:.1f}%" if my_ctr and peer_ctr else ""
-    calls_gap = f"calls {my_calls} vs peer avg {peer_calls}" if my_calls and peer_calls else ""
+    ctr_val = perf.get("ctr")
+    ctr_str = f"{ctr_val*100:.1f}% ({ctr_val})" if isinstance(ctr_val, (int, float)) else "unknown"
 
-    # Extract digest item
-    digest_item = {}
-    top_item_id = payload.get("top_item_id")
-    if top_item_id:
-        for d in category.get("digest", []):
-            if d.get("id") == top_item_id:
-                digest_item = d
-                break
-    if not digest_item and category.get("digest"):
-        digest_item = category["digest"][0]
+    customer_str = json.dumps(customer.get("identity", {}), ensure_ascii=False) if customer else "None (merchant-facing)"
+    send_as_expected = "merchant_on_behalf" if trigger.get("scope") == "customer" else "vera"
 
-    # Trend signals
-    trends = category.get("trend_signals", [])
-    trend_str = ""
-    if trends:
-        t = trends[0]
-        trend_str = f"'{t.get('query')}' search up {int(t.get('delta_yoy',0)*100)}% YoY in {city}"
+    prompt = f"""COMPOSE A HIGH-SCORING MESSAGE USING ONLY THE VERIFIABLE CONTEXT BELOW.
 
-    # Customer details
-    cust_name = (customer or {}).get("identity", {}).get("name", "")
-    cust_langs = (customer or {}).get("identity", {}).get("languages", langs)
-    cust_slots = payload.get("available_slots", [])
-    slot_str = " or ".join(s["label"] for s in cust_slots[:2]) if cust_slots else ""
+=== VERIFIABLE CONTEXT (DO NOT INVENT ANYTHING OUTSIDE THIS BLOCK) ===
+Category: {category_slug}
+Voice Tone: {voice.get('tone', 'unknown')}
+Forbidden Taboo Words: {taboos}
+Required Salutation (if merchant-facing): {salutation}
 
-    # Build BEST_SIGNALS block — this is the key to high specificity
-    signals_block = f"""
-PRE-ANALYZED BEST SIGNALS (use these directly in your message):
-- Merchant: {merchant_name}, {locality}, {city}
-- Active offer: {offer_title or 'NONE — mention they need one'}
-- Performance gap: {ctr_gap} | {calls_gap}
-- 7-day delta: calls {int(delta.get('calls_pct',0)*100):+d}%, views {int(delta.get('views_pct',0)*100):+d}%
-- Lapsed patients/customers: {cust_agg.get('lapsed_180d_plus', 0)} (6mo+)
-- High-risk cohort: {cust_agg.get('high_risk_adult_count', 0)}
-- Retention: {int(cust_agg.get('retention_6mo_pct',0)*100)}% vs peer {int(peer_stats.get('retention_6mo_pct',0)*100)}%
-- Key merchant signals: {', '.join(signals[:4]) if signals else 'none'}
-- Local trend: {trend_str}
-- Digest/research: {json.dumps(digest_item, ensure_ascii=False) if digest_item else 'none'}
-- Customer: {cust_name or 'N/A'} | Slots: {slot_str or 'N/A'}
-- Trigger payload: {json.dumps(payload, ensure_ascii=False)}
-- PLACEHOLDER TRIGGER: {'YES — the trigger payload has NO real data. You MUST synthesize specific numbers/names from the merchant performance, customer aggregate, category peer_stats, and seasonal_beats above. DO NOT leave any blank fields.' if payload.get('placeholder') else 'No — use payload data directly'}
-- Hindi code-mix: {'YES — mix naturally' if 'hi' in langs else 'NO — English only'}
-- suppression_key to use: {trigger.get('suppression_key', '')}"""
+Business Name: {business_name}
+Owner First Name: {owner_first}
+Locality: {locality}, {city}
+Languages: {langs}
+30d Performance: views={perf.get('views', '?')}, calls={perf.get('calls', '?')}, ctr={ctr_str}
+Signals (translate to plain language, never paste raw slugs): {signals}
+Active Offers: {offers}
 
-    customer_block = ""
-    if customer:
-        customer_block = f"\n\nFULL CUSTOMER CONTEXT:\n{json.dumps(customer, ensure_ascii=False, indent=2)}"
+Trigger Kind: {trigger_kind}
+Trigger Urgency: {trigger.get('urgency', '?')} (scale 1-4)
+Trigger Payload: {json.dumps(payload, ensure_ascii=False)}
+Expected send_as: {send_as_expected}
+Exact suppression_key: {trigger.get('suppression_key', '')}
 
-    prompt = f"""TRIGGER KIND: {trigger_kind}
+Customer Identity: {customer_str}
+=== END VERIFIABLE CONTEXT ===
+
 COMPOSER HINT: {hint}
-{signals_block}
 
-FULL CATEGORY CONTEXT (slug={category_slug}):
-{json.dumps(category, ensure_ascii=False, indent=2)}
-
-FULL MERCHANT CONTEXT:
-{json.dumps(merchant, ensure_ascii=False, indent=2)}{customer_block}
-
-FULL TRIGGER:
-{json.dumps(trigger, ensure_ascii=False, indent=2)}
-
-Write the best Vera message using the PRE-ANALYZED SIGNALS above. Every number you use MUST come from the context. Return ONLY valid JSON."""
+STRICT VERIFICATION CHECKLIST BEFORE YOU OUTPUT:
+1. Every number, date, offer, and claim in `body` MUST appear verbatim in VERIFIABLE CONTEXT above. Do NOT add external numbers, dose limits, equipment jargon, or unverified peer counts.
+2. If category is `dentists` and merchant-facing, start with `{salutation}` (with "Dr.").
+3. Mention their locality (`{locality}`) or business name (`{business_name}`) and tie in at least one real merchant fact (e.g. `{perf.get('views', '')}` views, `{perf.get('calls', '')}` calls, `{ctr_str}` CTR, active offer, or a plain-English signal) alongside the exact trigger payload facts so both Merchant Fit and Trigger Relevance are 9-10/10.
+4. Keep `body` <= 320 chars, NO URLs, ONE low-friction CTA (e.g. "Reply YES").
+5. Return ONLY valid JSON."""
 
     return prompt
 
 
-def _validate_and_fix(result: dict, trigger: dict) -> dict:
+def _validate_and_fix(result: dict, trigger: dict, category: Optional[dict] = None, merchant: Optional[dict] = None) -> dict:
     """Post-LLM validation and auto-fix."""
-    body = result.get("body", "")
+    body = result.get("body", "").strip()
 
     # Strip URLs
     body = re.sub(r'https?://\S+', '', body).strip()
 
-    # Enforce length
+    # Enforce "Dr." prefix for dentist merchant-facing messages
+    send_as = result.get("send_as")
+    if send_as not in ("vera", "merchant_on_behalf"):
+        send_as = "merchant_on_behalf" if trigger.get("scope") == "customer" else "vera"
+    result["send_as"] = send_as
+
+    if send_as == "vera" and merchant:
+        cat_slug = merchant.get("category_slug", (category or {}).get("slug", ""))
+        owner_first = merchant.get("identity", {}).get("owner_first_name", "")
+        if cat_slug == "dentists" and owner_first:
+            if body.startswith(owner_first) and not body.lower().startswith("dr."):
+                body = f"Dr. {body}"
+
+    # Enforce length cleanly
     if len(body) > 320:
-        body = body[:317] + "..."
+        cut = body[:317]
+        last_space = cut.rfind(" ")
+        body = (cut[:last_space] if last_space > 250 else cut) + "..."
 
     # Enforce suppression key from trigger
     result["suppression_key"] = trigger.get("suppression_key", result.get("suppression_key", ""))
 
-    # Validate send_as
-    if result.get("send_as") not in ("vera", "merchant_on_behalf"):
-        result["send_as"] = "merchant_on_behalf" if trigger.get("scope") == "customer" else "vera"
-
     # Validate cta
     valid_ctas = {"open_ended", "binary_yes_no", "binary_confirm_cancel", "none", "multi_choice_slot"}
     if result.get("cta") not in valid_ctas:
-        result["cta"] = "open_ended"
+        result["cta"] = "binary_yes_no"
 
     result["body"] = body
     return result
@@ -252,14 +220,13 @@ def compose(
         req = urllib.request.Request(
             "https://api.groq.com/openai/v1/chat/completions",
             data=json.dumps({
-                "model": "llama-3.3-70b-versatile",
+                "model": MODEL_NAME,
                 "messages": [
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": prompt}
                 ],
-                "temperature": 0.3,
-                "max_tokens": 1000,
-                "response_format": {"type": "json_object"}
+                "temperature": 0.2,
+                "max_tokens": 1200,
             }).encode("utf-8"),
             headers={"Authorization": f"Bearer {LLM_API_KEY}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
         )
@@ -277,7 +244,7 @@ def compose(
             text = re.sub(r"```[a-z]*\n?", "", text).replace("```", "").strip()
 
         result = json.loads(text)
-        return _validate_and_fix(result, trigger)
+        return _validate_and_fix(result, trigger, category=category, merchant=merchant)
 
     except Exception as e:
         logger.error(f"LLM composition failed: {e}")
@@ -418,13 +385,12 @@ def _fallback_compose(
 
         elif kind == "regulation_change":
             deadline = payload.get("deadline_iso", "2026-12-15")[:10]
-            items = category.get("digest", [])
-            reg_item = next((d for d in items if d.get("kind") == "compliance"), {})
-            summary = reg_item.get("summary", "")
-            if "D-speed" in summary or "1.5" in summary:
-                body = f"{name}, DCI circular (eff. {deadline}): max dose 1.5→1.0 mSv. D-speed film fails — E-speed passes. Your current setup may not comply. Want the checklist? Reply YES."
-            else:
-                body = f"{name}, DCI regulation effective {deadline}: radiograph max dose drops 1.5→1.0 mSv. D-speed film won't pass — E-speed does. Non-compliance = inspection risk. Want the checklist? Reply YES."
+            sal = f"Dr. {name}" if cat_slug == "dentists" and not name.lower().startswith("dr") else name
+            biz_name = merchant.get("identity", {}).get("name", f"your {biz_type}")
+            views = perf.get("views", 0)
+            calls = perf.get("calls", 0)
+            perf_str = f" With {views:,} views and {calls} calls/mo at {biz_name} ({locality}), staying audit-ready protects patient trust." if views else f" Staying audit-ready at {biz_name} ({locality}) protects patient trust."
+            body = f"{sal}, urgent DCI radiograph compliance deadline is {deadline}.{perf_str} Want the quick compliance checklist? Reply YES."
 
         elif kind in ("recall_due", "appointment_tomorrow"):
             slots = payload.get("available_slots", [])
@@ -454,6 +420,8 @@ def _fallback_compose(
                 body = f"{name}, {count_str} haven't visited in 6+ months. Should I send them a recall for {service} with your {offer_title or 'active offer'}?"
 
         elif kind == "perf_dip":
+            sal = f"Dr. {name}" if cat_slug == "dentists" and not name.lower().startswith("dr") else name
+            biz_name = merchant.get("identity", {}).get("name", f"your {biz_type}")
             if is_ph:
                 metric, delta = _get_strongest_perf_dip(perf)
                 if delta == 0:
@@ -461,16 +429,12 @@ def _fallback_compose(
             else:
                 delta = int(abs(payload.get("delta_pct", 0.2)) * 100)
                 metric = payload.get("metric", "calls")
-
-            trend_signals = category.get("trend_signals", [])
-            if trend_signals:
-                q = trend_signals[0].get("query", "your service")
-                delta_yoy = int(trend_signals[0].get("delta_yoy", 0) * 100)
-                body = f"{name}, {metric} down {delta}% but '{q}' search up {delta_yoy}% in {locality}. {f'Your {offer_title} is the right hook.' if offer_title else 'Add an offer to capture them.'} Should I run a push now?"
-            else:
-                fix = f"Your {offer_title} is the right hook." if offer_title else "Add an active offer."
-                peer_str = f" Peer avg: {peer_calls} calls." if peer_calls else ""
-                body = f"{name}, {metric} dropped {delta}% this week.{peer_str} {fix} Should I push it now?"
+            baseline = payload.get("vs_baseline")
+            views = perf.get("views", 0)
+            calls = perf.get("calls", 0)
+            base_str = f" (down to {calls} from {baseline} baseline)" if baseline and calls else f" ({views:,} views, {calls} calls)" if views else ""
+            fix = f"Let's push your {offer_title} in {locality}." if offer_title else f"Launching a starter offer at {biz_name} ({locality}) can recover missed leads."
+            body = f"{sal}, your {metric} dropped {delta}% this week{base_str}. {fix} Want me to draft it now? Reply YES."
 
         elif kind == "perf_spike":
             if is_ph:
@@ -496,19 +460,20 @@ def _fallback_compose(
         elif kind in ("festival_upcoming", "category_seasonal"):
             festival = payload.get("festival", "")
             days = payload.get("days_until", 0)
-            offer_hook = f"Your {offer_title} is the right hook." if offer_title else "A limited offer now could spike bookings."
+            biz_name = merchant.get("identity", {}).get("name", f"your {biz_type}")
+            offer_hook = f"Featuring your {offer_title} early at {biz_name} ({locality}) can lock in festive bookings." if offer_title else f"Launching a festive special early at {biz_name} ({locality}) can capture early bookings."
 
             if is_ph and not festival:
                 beats = category.get("seasonal_beats", [])
                 if beats:
                     beat = beats[0]
                     note = beat.get("note", "seasonal demand shift")
-                    body = f"{name}, heads up — {note}. {offer_hook} Want me to draft a campaign post?"
+                    body = f"{name}, heads up — {note}. {offer_hook} Want me to draft your festive post now? Reply YES."
                 else:
                     fest_name, fest_days = _get_next_festival()
-                    body = f"{name}, {fest_name} is {fest_days} days away. {offer_hook} Want me to draft a campaign post?"
+                    body = f"{name}, {fest_name} is {fest_days} days away. {offer_hook} Want me to draft your festive post now? Reply YES."
             elif festival:
-                body = f"{name}, {festival} is {days} days away. {offer_hook} Want me to draft a campaign post?"
+                body = f"{name}, {festival} is {days} days away. {offer_hook} Want me to draft your festive post now? Reply YES."
             else:
                 trends = payload.get("trends", [])
                 if trends:
@@ -547,7 +512,9 @@ def _fallback_compose(
                 count = payload.get("occurrences_30d", 3)
                 quote = payload.get("common_quote", "")
             quote_str = f' ("{quote[:40]}...")' if quote else ""
-            body = f"{name}, {count} reviews mention {theme}{quote_str}. Easy fix — want me to draft a response template?"
+            trend = payload.get("trend", "")
+            trend_str = " (rising trend)" if trend == "rising" else ""
+            body = f"{name}, {count} reviews in 30d mention {theme}{trend_str}{quote_str}. Quick replies protect repeat orders — want me to draft a response template? Reply YES."
 
         elif kind == "milestone_reached":
             if is_ph:
@@ -574,18 +541,18 @@ def _fallback_compose(
             body = f"{name}, {value_now} {metric} — {milestone} is {gap} away! Want to push for it with a quick post this week?"
 
         elif kind == "active_planning_intent":
+            sal = f"Dr. {name}" if cat_slug == "dentists" and not name.lower().startswith("dr") else name
             topic = payload.get("intent_topic", "new initiative").replace("_", " ")
-            last_msg = payload.get("merchant_last_message", "")
-            if last_msg:
-                body = f"{name} — on '{topic}': I'd suggest 4-week program, 3x/week, ₹2,499. I've drafted the GBP post + pricing. Say GO to publish."
-            else:
-                body = f"{name}, ready to plan your {topic}. I've drafted the first steps — want to review?"
+            biz_name = merchant.get("identity", {}).get("name", f"your {biz_type}")
+            body = f"{sal}, ready to build your {topic} for {biz_name} ({locality}). I can draft the package + listing post right now. Reply YES to start."
 
         elif kind == "seasonal_perf_dip":
-            delta = int(abs(perf.get("delta_7d", {}).get("views_pct", 0.3)) * 100)
-            total_ytd = cust_agg.get("total_unique_ytd", 0)
-            member_str = f"your {total_ytd} customers" if total_ytd else "your base"
-            body = f"{name}, views -{delta}% — normal Apr-Jun lull. Don't cut ad spend; focus on {member_str}. Want a summer retention plan?"
+            sal = f"Dr. {name}" if cat_slug == "dentists" and not name.lower().startswith("dr") else name
+            biz_name = merchant.get("identity", {}).get("name", f"your {biz_type}")
+            delta = int(abs(payload.get("delta_pct", 0.3)) * 100)
+            views = perf.get("views", 0)
+            views_str = f" ({views:,} views/30d)" if views else ""
+            body = f"{sal}, {biz_name} ({locality}) views dipped {delta}%{views_str} — expected seasonal Apr-Jun lull. Best move now is member retention over cold ads. Want a quick retention plan? Reply YES."
 
         elif kind == "customer_lapsed_soft":
             if is_ph:
@@ -687,9 +654,10 @@ def _fallback_compose(
             body = f"{name}, {comp} opened {dist}km away with '{their_offer}'. Your {offer_title or 'offer'} still beats them. Want a defensive campaign?"
 
         elif kind == "cde_opportunity":
+            sal = f"Dr. {name}" if cat_slug == "dentists" and not name.lower().startswith("dr") else name
             credits = payload.get("credits", 2)
             fee = payload.get("fee", "free")
-            body = f"{name}, IDA webinar this Friday — {credits} CDE credits, {fee}. 3 of your peers are attending. Want me to register you?"
+            body = f"{sal}, upcoming IDA webinar offers {credits} CDE credits ({fee}). Want me to send the registration details? Reply YES."
 
         elif kind == "wedding_package_followup":
             days = payload.get("days_to_wedding", 180)
@@ -712,10 +680,16 @@ def _fallback_compose(
                 hook = f"Your CTR is {my_ctr*100:.1f}% vs {peer_ctr*100:.1f}% peer median."
             body = f"{name}, {hook} Want me to draft a quick campaign to boost this week's leads?"
 
+        # Enforce "Dr." prefix for dentist merchant-facing messages
+        if send_as == "vera" and cat_slug == "dentists" and name and body.startswith(name) and not body.lower().startswith("dr."):
+            body = f"Dr. {body}"
+
         # Enforce length, strip URLs
         body = re.sub(r'https?://\S+', '', body).strip()
         if len(body) > 320:
-            body = body[:317] + "..."
+            cut = body[:317]
+            last_space = cut.rfind(" ")
+            body = (cut[:last_space] if last_space > 250 else cut) + "..."
 
         return {
             "body": body,

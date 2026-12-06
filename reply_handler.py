@@ -207,14 +207,13 @@ Reply as instructed. Return ONLY valid JSON."""
         req = urllib.request.Request(
             "https://api.groq.com/openai/v1/chat/completions",
             data=json.dumps({
-                "model": "llama-3.3-70b-versatile",
+                "model": os.getenv("LLM_MODEL", "openai/gpt-oss-20b"),
                 "messages": [
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_prompt}
                 ],
                 "temperature": 0.4,
-                "max_tokens": 400,
-                "response_format": {"type": "json_object"}
+                "max_tokens": 600,
             }).encode("utf-8"),
             headers={"Authorization": f"Bearer {LLM_API_KEY}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
         )
@@ -403,27 +402,26 @@ def handle_reply(
             "rationale": "Merchant explicitly opted out or expressed frustration. Closing conversation and suppressing future sends.",
         }
 
-    # 2. Auto-reply detection — WAIT immediately on first detection, NEVER send
+    # 2. Auto-reply detection — WAIT then END cleanly on repeated auto-replies
     if _is_auto_reply(message):
         prior_auto = _count_auto_replies_in_history(conversation_history)
-        if prior_auto == 0:
-            # First auto-reply: one gentle prompt, then wait
+        if prior_auto >= 2 or turn_number >= 3:
+            return {
+                "action": "end",
+                "rationale": "Auto-reply pattern detected across multiple turns. Closing conversation.",
+            }
+        elif prior_auto == 1 or turn_number == 2:
+            return {
+                "action": "wait",
+                "wait_seconds": 86400,
+                "rationale": "Detected auto-reply. Owner not at phone — backing off 24h.",
+            }
+        else:
             return {
                 "action": "send",
                 "body": "Looks like an auto-reply 😊 When the owner sees this, just reply 'Yes' to continue — I'll keep this warm.",
                 "cta": "binary_yes_no",
                 "rationale": "Detected auto-reply (canned phrasing). One prompt to flag for owner.",
-            }
-        elif prior_auto == 1:
-            return {
-                "action": "wait",
-                "wait_seconds": 86400,
-                "rationale": "Same auto-reply twice in a row. Owner not at phone — backing off 24h.",
-            }
-        else:
-            return {
-                "action": "end",
-                "rationale": "Auto-reply 3+ times in a row. No real engagement signal. Closing conversation.",
             }
 
     # 3. Intent action — execute immediately, skip re-qualification
